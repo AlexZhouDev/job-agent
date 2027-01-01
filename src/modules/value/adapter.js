@@ -5,6 +5,7 @@
 
 import {
   computeValueCard,
+  inputNumber,
   SOCIAL_RATES,
   FUND_RATE,
 } from "./calculator.js";
@@ -58,7 +59,7 @@ export function toValueCard(rawCard, jobId) {
     sources: {
       base: rawCard.sources?.insuranceBase || "估算(基数=月薪)",
       socialRates: `env默认值(养老${pct(SOCIAL_RATES.pension)}医疗${pct(SOCIAL_RATES.medical)}失业${pct(SOCIAL_RATES.unemployment)})`,
-      fundRate: rawCard.sources?.fundRate || "估算(默认8%)",
+      fundRate: rawCard.sources?.fundRate || `估算(默认${pct(FUND_RATE)})`,
       tax: rawCard.sources?.tax || "估算(月度累进,忽略部分专项附加)",
       commute: rawCard.sources?.commute || "待确认",
       warning: buildWarning(rawCard),
@@ -106,24 +107,18 @@ export function toValueCard(rawCard, jobId) {
 export function computeValueCardFromJob(job) {
   const jobId = job?.jobId || job?.id || "unknown";
 
-  // 从 JobDraft 薪资字段推导输入
-  const minK = Number(job?.salaryMinK);
-  const maxK = Number(job?.salaryMaxK);
-  const hasRange = Number.isFinite(minK) && Number.isFinite(maxK) && minK > 0 && maxK > 0;
-  const midK = hasRange ? (minK + maxK) / 2 : (Number.isFinite(Number(job?.salaryK)) ? Number(job?.salaryK) : null);
-
-  // 如果有 grossMonthly 直接用，否则从 K 换算
-  const grossMonthly = job?.grossMonthly != null ? Number(job?.grossMonthly) : null;
-
+  // 保持 JobDraft 优先级：明示月薪 > 薪资区间 > salaryK。中值与单位换算只在计算器做。
+  const minK = inputNumber(job?.salaryMinK);
+  const maxK = inputNumber(job?.salaryMaxK);
   const input = {
-    grossMonthly,
-    salaryK: grossMonthly == null ? midK : undefined,
-    lowK: hasRange ? minK : undefined,
-    highK: hasRange ? maxK : undefined,
+    grossMonthly: job?.grossMonthly,
+    salaryK: minK > 0 && maxK > 0 ? undefined : job?.salaryK,
+    lowK: minK,
+    highK: maxK,
     monthsSalary: job?.salaryMonths,
     commuteMode: job?.commuteMode,
     // 0 km 是合法距离（宿舍/住得近），|| 会把它误吞成「缺单程距离」；必须用 ??
-    oneWayKm: job?.distanceKm ?? job?.oneWayKm,
+    oneWayKm: inputNumber(job?.distanceKm) ?? job?.oneWayKm,
     socialBase: job?.socialBase,
     fundRate: job?.fundRate,
     specialDeduct: job?.specialDeduct,
@@ -153,12 +148,14 @@ function buildWarning(rawCard) {
   const warnings = [];
   if (!rawCard.commute?.known) {
     warnings.push("通勤方式未确认");
+  } else if (rawCard.commute.monthly == null) {
+    warnings.push("缺单程距离，暂未扣通勤费");
   }
   if (rawCard.sources?.specialDeduct?.includes("未计")) {
     warnings.push("未计入专项附加扣除(估算偏保守)");
   }
   if (rawCard.grossRange) {
-    warnings.push("薪资为区间,显示中值算式");
+    warnings.push("薪资为区间,按示例月薪测算");
   }
   return warnings.length > 0 ? warnings.join("; ") : undefined;
 }

@@ -80,6 +80,8 @@ src/scrapers/*_orig_check.*
 /selector_fix*.mjs
 # test-*.mjs are the unit-test suite: keep them tracked (exempt from the temp-script rule)
 /scripts/*.mjs
+!/scripts/guards.mjs
+!/scripts/region-example-env.mjs
 !/scripts/test-*.mjs
 !/scripts/enrich-jobs.mjs
 /src/debug*.js

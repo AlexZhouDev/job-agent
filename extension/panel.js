@@ -2,8 +2,9 @@
 let SERVER_BASE = "http://127.0.0.1:3456"; // 默认值，可被 storage.serverBase 覆盖
 let pollIntervalSec = 5;
 let commuteMode = "ebyke";
-let oneWayKm = 5;
+let oneWayKm = null;
 let timer = null;
+let settingsRevision = 0;
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (text, bad) => {
@@ -20,18 +21,22 @@ async function loadSettings() {
   if (s.serverBase) SERVER_BASE = s.serverBase;
   if (s.pollIntervalSec) pollIntervalSec = Number(s.pollIntervalSec) || 5;
   if (s.commuteMode) commuteMode = s.commuteMode;
-  if (s.oneWayKm != null) oneWayKm = Number(s.oneWayKm);
+  if (s.oneWayKm != null && String(s.oneWayKm).trim()) oneWayKm = Number(s.oneWayKm);
   $("set-server").value = SERVER_BASE;
   $("set-interval").value = pollIntervalSec;
   $("set-commute-mode").value = commuteMode;
-  $("set-commute-km").value = oneWayKm;
+  $("set-commute-km").value = oneWayKm ?? "";
 }
 
 $("set-save").addEventListener("click", async () => {
+  const distance = $("set-commute-km");
+  if (!distance.reportValidity()) return;
   SERVER_BASE = ($("set-server").value.trim() || "http://127.0.0.1:3456").replace(/\/+$/, "");
   pollIntervalSec = Math.max(2, Number($("set-interval").value) || 5);
   commuteMode = $("set-commute-mode").value;
-  oneWayKm = Math.max(0, Number($("set-commute-km").value) || 0);
+  oneWayKm = distance.value === "" ? null : distance.valueAsNumber;
+  settingsRevision++;
+  clearResult();
   await chrome.storage.local.set({
     serverBase: SERVER_BASE,
     pollIntervalSec,
@@ -164,7 +169,7 @@ function renderValue(v) {
   $("vc-net").closest(".vc-num").classList.toggle("range", hasRange);
   $("vc-disposable").closest(".vc-num").classList.toggle("range", Array.isArray(v.disposableRange) && v.disposableRange.length === 2);
   $("vc-net").textContent = moneyOrRange(v.net, v.netRange);
-  $("vc-disposable").textContent = moneyOrRange(v.disposable, v.disposableRange);
+  $("vc-disposable").textContent = v.commute?.monthly == null ? "待确认" : moneyOrRange(v.disposable, v.disposableRange);
   $("vc-gross").innerHTML = `${moneyOrRange(v.gross, v.grossRange)}${sources.gross ? ` <small class="src">${esc(sources.gross)}</small>` : ""}`;
   const ins = v.insurance || {};
   $("vc-insurance").innerHTML = `${money(ins.total)}${v.baseSource || sources.insuranceBase ? ` <small class="src">${esc(v.baseSource || sources.insuranceBase)}</small>` : ""}`;
@@ -174,7 +179,8 @@ function renderValue(v) {
       .filter(([, k]) => items[k] != null)
       .map(([cn, k]) => `<span>${cn} ${money(items[k])}</span>`)
       .join("");
-  $("vc-tax").innerHTML = `${money((v.tax || {}).tax)}${sources.taxRate ? ` <small class="src">${esc(sources.taxRate)}</small>` : ""}`;
+  const taxSource = sources.tax || sources.taxRate;
+  $("vc-tax").innerHTML = `${money((v.tax || {}).tax)}${taxSource ? ` <small class="src">${esc(taxSource)}</small>` : ""}`;
   const com = v.commute || {};
   $("vc-commute").innerHTML = `${com.modeLabel ? esc(com.modeLabel) + " " : ""}${money(com.monthly)}${com.source ? ` <small class="src">${esc(com.source)}</small>` : ""}`;
 }
@@ -194,13 +200,22 @@ function showRetry() {
 }
 
 // ---------- 主流程 ----------
+function clearResult() {
+  renderJobBar(null);
+  renderValue(null);
+  $("manual").classList.add("hidden");
+  $("suggestions").replaceChildren();
+}
+
 let busy = false;
 async function refresh() {
   if (busy) return;
   busy = true;
+  const revision = settingsRevision;
   try {
     const page = await readZhipinTab();
-    if (!page) { setStatus("未找到 BOSS 页面"); renderJobBar(null); return; }
+    if (revision !== settingsRevision) return;
+    if (!page) { setStatus("未找到 BOSS 页面"); clearResult(); return; }
     setStatus("读取中…");
     const resp = await fetch(`${SERVER_BASE}/api/extension/look`, {
       method: "POST",
@@ -209,11 +224,12 @@ async function refresh() {
         pageText: page.pageText || "",
         href: page.href || "",
         commuteMode,
-        oneWayKm,
+        oneWayKm: commuteMode === "none" ? 0 : oneWayKm,
       }),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
+    if (revision !== settingsRevision) return;
     renderJobBar(data.jobTitle);
     $("manual").classList.toggle("hidden", !data.needManual);
     if (data.needManual) {
@@ -225,12 +241,13 @@ async function refresh() {
     renderValue(data.value);
     setStatus(`已更新 ${new Date().toLocaleTimeString()}`);
   } catch (e) {
+    if (revision !== settingsRevision) return;
     setStatus(`失败：${e.message}`, true);
+    clearResult();
     showRetry();
-    renderJobBar(null);
-    $("value-card").classList.add("hidden");
   } finally {
     busy = false;
+    if (revision !== settingsRevision) refresh();
   }
 }
 

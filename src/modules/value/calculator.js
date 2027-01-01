@@ -6,10 +6,26 @@
 // 原则：钱的数字全部代码算，LLM 不参与；每个口径可 env 覆盖；输出处处带「来源标签」。
 // 用户 2026-09-22 拍板：砍掉「实际时薪」，到手为王 —— 本模块核心输出 = 月到手 + 扣通勤后月可支配。
 
+// 表单可能传数字字符串。null、空白等表示未知，不应像 Number(null) 那样变成 0。
+export function inputNumber(value) {
+  if (typeof value === "string" && value.trim()) value = Number(value);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function distanceKm(value) {
+  const km = inputNumber(value);
+  return km >= 0 ? km : undefined;
+}
+
+// 契约使用小数比例（5%~12%），不能把填错单位的 8 当作 800%。
+function validFundRate(value) {
+  const rate = inputNumber(value);
+  return rate >= 0.05 && rate <= 0.12 ? rate : undefined;
+}
+
 // —— 配置项（env 覆盖，默认示例城市经验值；全部是「估算」口径）——
 function envNum(name, dflt) {
-  const v = Number(process.env[name]);
-  return Number.isFinite(v) ? v : dflt;
+  return inputNumber(process.env[name]) ?? dflt;
 }
 
 // 社保个人缴费比例（占缴费基数）
@@ -19,7 +35,7 @@ export const SOCIAL_RATES = {
   unemployment: envNum("JOB_VALUE_UNEMP", 0.005),  // 失业 0.5%
 };
 // 公积金个人比例（5%~12%，默认 8%）
-export const FUND_RATE = envNum("JOB_VALUE_FUND", 0.08);
+export const FUND_RATE = validFundRate(process.env.JOB_VALUE_FUND) ?? 0.08;
 // 个税起征点（每月减除费用）
 export const TAX_THRESHOLD = envNum("JOB_VALUE_TAX_THRESHOLD", 5000);
 
@@ -56,8 +72,9 @@ function round2(n) {
 export function computeInsurance(grossMonthly, opts = {}) {
   const baseMin = envNum("JOB_VALUE_SOCIAL_BASE_MIN", 4000);
   const baseMax = envNum("JOB_VALUE_SOCIAL_BASE_MAX", 24000);
-  let base = opts.base != null ? Number(opts.base) : Number(grossMonthly);
-  let baseSource = opts.base != null ? "HR明说" : "估算(基数=月薪)";
+  const reportedBase = inputNumber(opts.base);
+  let base = reportedBase > 0 ? reportedBase : inputNumber(grossMonthly);
+  let baseSource = reportedBase > 0 ? "HR明说" : "估算(基数=月薪)";
   if (!Number.isFinite(base) || base <= 0) {
     base = baseMin;
     baseSource = "估算(取基数下限)";
@@ -66,9 +83,7 @@ export function computeInsurance(grossMonthly, opts = {}) {
   if (clamped !== base) baseSource += "→钳制";
   base = clamped;
 
-  const rawFundRate = opts.fundRate != null ? Number(opts.fundRate) : NaN;
-  // 非法公积金比例（NaN / 0 / 负数）不能静默把公积金算成 0 —— 回退到默认档，保证「到手」不虚高
-  const fundRate = Number.isFinite(rawFundRate) && rawFundRate > 0 ? rawFundRate : FUND_RATE;
+  const fundRate = validFundRate(opts.fundRate) ?? FUND_RATE;
   const items = {
     pension: round2(base * SOCIAL_RATES.pension),
     medical: round2(base * SOCIAL_RATES.medical),
@@ -110,10 +125,11 @@ export function computeTax(taxableBase) {
 
 // —— 通勤 ——
 export function computeCommute(mode, oneWayKm, opts = {}) {
-  const key = String(mode || "").toLowerCase();
-  const m = COMMUTE_MODES[key];
-  const km = Number(oneWayKm);
-  const workdays = Number(opts.workdays) > 0 ? Number(opts.workdays) : 22;
+  const key = String(mode || "").trim().toLowerCase();
+  const m = Object.hasOwn(COMMUTE_MODES, key) ? COMMUTE_MODES[key] : undefined;
+  const km = distanceKm(oneWayKm);
+  const days = inputNumber(opts.workdays);
+  const workdays = days > 0 ? days : 22;
   if (!m) {
     return {
       mode: key || "unknown", modeLabel: "未知方式", known: false,
@@ -121,7 +137,7 @@ export function computeCommute(mode, oneWayKm, opts = {}) {
       source: "待确认(未识别通勤方式)",
     };
   }
-  if (!Number.isFinite(km) || km < 0) {
+  if (km == null) {
     return {
       mode: key, modeLabel: m.label, known: true,
       perOneWay: null, monthly: null, monthlyMinutes: null, workdays,
@@ -160,12 +176,13 @@ export function buildBreakdown(card) {
   const tax = card.tax || {};
   const com = card.commute || {};
   const rows = [];
+  // 明确给定月薪时仍展示区间，但算式未必使用中值。
+  const midpoint = card.grossRange && card.gross === round2((card.grossRange[0] + card.grossRange[1]) / 2);
+  const rangeNote = `按区间两端分别算；算式为${midpoint ? "中值" : "指定月薪"}示例`;
 
   rows.push({
     label: "税前月薪",
-    // 只有真区间（grossRange）才是「取中值」；单点自报与 HR明说都是页面识别到的月薪。
-    // 原实现比较 grossSource === "职位卡自报"，把单点卡标成「区间取中值」、区间卡标成「页面识别」，两头都错。
-    formula: card.grossRange ? "职位卡薪资区间取中值" : "页面识别到的月薪",
+    formula: midpoint ? "职位卡薪资区间取中值" : "页面识别到的月薪",
     value: card.grossRange ? `${f(card.grossRange[0])} ~ ${f(card.grossRange[1])}` : f(card.gross),
     note: card.grossRange ? "职位卡标区间，按两端分别测算" : card.grossSource,
   });
@@ -180,7 +197,7 @@ export function buildBreakdown(card) {
     label: "五险一金（个人）",
     formula: `基数${f(ins.base)} × (${rateParts})`,
     value: `-${f(ins.total)}`,
-    note: ins.baseSource,
+    note: `基数：${ins.baseSource}；公积金比例：${card.sources?.fundRate || "待确认"}`,
   });
   rows.push({
     label: "  其中",
@@ -189,9 +206,10 @@ export function buildBreakdown(card) {
     note: "公积金进个人账户，不计入到手",
   });
 
+  const special = tax.special > 0 ? ` − ${f(tax.special)}专项附加扣除` : "";
   rows.push({
     label: "个税",
-    formula: `(${f(card.gross)} − ${f(ins.total)} − ${f(TAX_THRESHOLD)}起征) × ${pct(tax.rate)} − ${f(tax.deduction)}速算`,
+    formula: `(${f(card.gross)} − ${f(ins.total)} − ${f(TAX_THRESHOLD)}起征${special}) × ${pct(tax.rate)} − ${f(tax.deduction)}速算`,
     value: `-${f(tax.tax)}`,
     note: card.sources?.tax || "估算(月度累进)",
   });
@@ -200,30 +218,24 @@ export function buildBreakdown(card) {
     label: "月到手",
     formula: `${f(card.gross)} − ${f(ins.total)} − ${f(tax.tax)}`,
     value: card.netRange ? `${f(card.netRange[0])} ~ ${f(card.netRange[1])}` : f(card.net),
-    note: card.netRange ? "按区间两端分别算；算式为中值示例。到手为王：不含公积金入账" : "到手为王：不含公积金入账",
+    note: `${card.netRange ? rangeNote + "。" : ""}到手为王：不含公积金入账`,
   });
 
-  if (Number.isFinite(com.monthly) && com.monthly > 0) {
+  const hasCost = Number.isFinite(com.monthly);
+  if (hasCost && com.monthly > 0) {
     rows.push({
       label: "通勤费",
       formula: `${com.modeLabel}单程${f(com.perOneWay)} × 2 × ${com.workdays}工作日`,
       value: `-${f(com.monthly)}`,
       note: com.source,
     });
-    rows.push({
-      label: "月可支配",
-      formula: `${f(card.net)} − ${f(com.monthly)}`,
-      value: card.disposableRange ? `${f(card.disposableRange[0])} ~ ${f(card.disposableRange[1])}` : f(card.disposable),
-      note: card.disposableRange ? "按区间两端分别算；算式为中值示例" : "到手扣掉通勤花费",
-    });
-  } else {
-    rows.push({
-      label: "月可支配",
-      formula: com.source || "通勤未确认，暂按 0 计",
-      value: f(card.disposable),
-      note: "在设置里填通勤方式/距离会更准",
-    });
   }
+  rows.push({
+    label: "月可支配",
+    formula: hasCost ? `${f(card.net)} − ${f(com.monthly)}` : `${f(card.net)}（${com.source || "通勤待确认"}，暂未扣通勤费）`,
+    value: card.disposableRange ? `${f(card.disposableRange[0])} ~ ${f(card.disposableRange[1])}` : f(card.disposable),
+    note: card.disposableRange ? rangeNote : hasCost ? "到手扣掉通勤花费" : "补充通勤方式和距离后再估算",
+  });
 
   if (card.annual && card.annual.monthsSalary !== 12) {
     rows.push({
@@ -241,7 +253,7 @@ export function buildBreakdown(card) {
 // （如 6-10K），只取中值报一个到手数字是假精确。
 function netAtGross(grossMonthly, input, commuteCost) {
   const ins = computeInsurance(grossMonthly, { base: input.socialBase, fundRate: input.fundRate });
-  const special = Number(input.specialDeduct) > 0 ? Number(input.specialDeduct) : 0;
+  const special = Math.max(0, inputNumber(input.specialDeduct) ?? 0);
   const taxableBase = round2(grossMonthly - ins.total - special);
   const tax = computeTax(taxableBase);
   const net = round2(grossMonthly - ins.total - tax.tax);
@@ -255,14 +267,14 @@ function netAtGross(grossMonthly, input, commuteCost) {
 // lowK/highK：职位卡薪资区间两端（单位 K）。给了就额外产出 grossRange/netRange/disposableRange。
 export function computeValueCard(input = {}) {
   // 区间两端先解析：职位卡常只标区间（如 6-10K），没有单点薪资
-  const lowK = Number(input.lowK);
-  const highK = Number(input.highK);
-  const hasRange = Number.isFinite(lowK) && Number.isFinite(highK) && lowK > 0 && highK > 0;
+  const lowK = inputNumber(input.lowK);
+  const highK = inputNumber(input.highK);
+  const hasRange = lowK > 0 && highK > 0;
 
-  let gross = input.grossMonthly != null ? Number(input.grossMonthly) : null;
+  let gross = inputNumber(input.grossMonthly);
   let grossSource = "HR明说";
   if (gross == null && input.salaryK != null) {
-    const k = Number(input.salaryK);
+    const k = inputNumber(input.salaryK);
     if (Number.isFinite(k)) { gross = k * 1000; grossSource = "职位卡自报"; }
   }
   if (!Number.isFinite(gross) || gross <= 0) {
@@ -291,7 +303,7 @@ export function computeValueCard(input = {}) {
   // 薪资区间 → 到手/可支配区间（两端各算一次，社保/个税按各自基数与税率档）
   // lowK/highK 已在函数开头解析（同一 input 字段），此处直接复用，不得重复声明
   let grossRange = null, netRange = null, disposableRange = null;
-  if (Number.isFinite(lowK) && Number.isFinite(highK) && lowK > 0 && highK > 0) {
+  if (hasRange) {
     const gLo = round2(Math.min(lowK, highK) * 1000);
     const gHi = round2(Math.max(lowK, highK) * 1000);
     if (gHi > gLo) {
@@ -304,7 +316,8 @@ export function computeValueCard(input = {}) {
   }
 
   // 年薪口径（含几薪）
-  const monthsSalary = Number(input.monthsSalary) > 0 ? Number(input.monthsSalary) : MONTHS_PER_YEAR;
+  const months = inputNumber(input.monthsSalary);
+  const monthsSalary = months > 0 ? months : MONTHS_PER_YEAR;
   const annualNet = round2(net * monthsSalary);
 
   const card = {
@@ -320,17 +333,16 @@ export function computeValueCard(input = {}) {
     commute,
     disposable,                // 月可支配 = 到手 − 通勤话费
     disposableWithHousing,
-    // 距离只在可解析为有限数时下发；否则不下发（避免 NaN 污染下游 ValueCard 契约校验）
-    distanceKm: Number.isFinite(Number(input.oneWayKm)) && input.oneWayKm != null ? Number(input.oneWayKm) : undefined,
+    distanceKm: distanceKm(input.oneWayKm),
     annual: { monthsSalary, annualNet },
     // 来源标签汇总，前端「口径自曝」直接用这块
     sources: {
       gross: grossSource,
       insuranceBase: ins.baseSource,
-      fundRate: input.fundRate != null ? "HR明说" : `估算(默认${round2(FUND_RATE * 100)}%)`,
+      fundRate: validFundRate(input.fundRate) != null ? "HR明说" : `估算(默认${round2(ins.fundRate * 100)}%)`,
       specialDeduct: special > 0 ? "HR明说/用户填" : "未计(估算偏保守)",
       commute: commute.source,
-      tax: "估算(月度累进,忽略部分专项附加)",
+      tax: special > 0 ? "估算(月度累进,已计入填写的专项附加扣除)" : "估算(月度累进,忽略部分专项附加)",
     },
   };
   card.breakdown = buildBreakdown(card); // 算式明细，随卡一起下发

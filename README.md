@@ -5,10 +5,9 @@
 本地运行的 **AI 求职控制台**。当前默认平台是 BOSS 直聘，负责职位抓取、筛选、评分、简历匹配、投递、聊天反馈闭环与到手价值核算。
 
 <p>
-<img alt="Node" src="https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white">
+<img alt="Node" src="https://img.shields.io/badge/Node.js-24_LTS-339933?logo=node.js&logoColor=white">
 <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-4f8bff">
 <img alt="License" src="https://img.shields.io/badge/License-MIT-green">
-<img alt="Tests" src="https://img.shields.io/badge/Tests-1900%2B%20passed-22c55e">
 </p>
 
 ## 界面预览
@@ -73,7 +72,7 @@ JOB_PLATFORM=boss
 
 ## 技术栈
 
-- Node.js 18+（ESM）
+- Node.js 24 LTS（ESM）
 - puppeteer-core（CDP 控制浏览器）
 - tesseract.js（图片 OCR）
 - SQLite（`node:sqlite`）
@@ -84,16 +83,26 @@ JOB_PLATFORM=boss
 
 - Windows 11 / macOS / Linux
 - Microsoft Edge、Google Chrome 或 Chromium
-- Node.js 18+
+- 推荐 Node.js 24 LTS。使用内置 `node:sqlite`，Node.js 18/20 不支持；若用 22 系列，请至少升级到 22.13。
 - 无需 GPU
 
 ## 启动
 
-安装依赖：
+在仓库根目录按锁文件安装依赖：
 
 ```bash
-npm install
+npm ci
 ```
+
+### 只想比两份 Offer？
+
+运行 `npm run build:offers`，把生成的 `dist/offers.html` 复制到手机，用浏览器打开即可。它内置与 `/api/value` 同源的计算器，**不需要启动服务、登录或联网**，不会打包本机 `.env`，也不保存输入。
+
+两列填税前月薪、通勤方式和单程公里数；展开补充个人公积金比例、缴费基数、专项附加扣除和每月出勤天数。费用未知时不比较结余。默认费率和基数上下限仅为示例，月度个税估算不等同于工资条的累计预扣。
+
+可选的离线页面验收：将 `PUPPETEER_EXECUTABLE_PATH` 设为本机 Chrome/Chromium 可执行文件的路径后运行 `npm run test:offers`。常规 `npm test` 不依赖浏览器。
+
+### 完整控制台
 
 开发模式运行：
 
@@ -105,6 +114,7 @@ npm start
 
 ```bash
 npm test
+# 也可单独运行：npm test -- value
 ```
 
 浏览器打开 http://localhost:3456
@@ -263,16 +273,17 @@ server.mjs         本地 HTTP 服务入口
 
 ## Git
 
-- 远端：https://github.com/zly251/job-agent
+- 远端：https://github.com/AlexZhouDev/job-agent
 - 默认分支：`main`
-- 历史归档：最早的 monorepo 版本在 https://github.com/zly251/codex （分支 `autonomous-job-agent`），已独立为当前仓库
+- 历史归档：最早的 monorepo 版本在 https://github.com/AlexZhouDev/codex （分支 `autonomous-job-agent`），已独立为当前仓库
 - 仓库内不写本机盘符和用户绝对路径；需要本机路径时使用环境变量、相对路径或 `-NodeExe` 等参数
 
 ```powershell
 git status
-git add .
+git add -p
+git diff --cached --check
 git commit -m "说明"
-git push origin HEAD:autonomous-job-agent
+# 确认远端及当前分支后，如需发布：git push -u origin HEAD
 ```
 
 提交前检查 `git status`，只提交应用源码、配置和文档，不提交诊断脚本、临时文件、日志、模型和 API Key。如果本机仓库元数据和工作区分离，按当前机器实际位置临时指定 `--git-dir` 和 `--work-tree`，不要把路径写进仓库。

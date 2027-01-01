@@ -4,17 +4,10 @@
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import "./region-example-env.mjs";
 
 const tmpDb = path.join(os.tmpdir(), `job-agent-m1-${process.pid}-${Date.now()}.db`);
 process.env.JOB_AGENT_DB_PATH = tmpDb;
-// 区域配置固定指向入库的通用示例（北京），保证测试与本地私有 config/region.json 无关
-process.env.JOB_AGENT_REGION_CONFIG = path.join(__dirname, "..", "config", "region.example.json");
-// 距离相关环境变量显式清空 -> 测默认家坐标（北京示例）
-delete process.env.JOB_AGENT_HOME_LAT;
-delete process.env.JOB_AGENT_HOME_LNG;
 
 const { initDb, getDb } = await import("../src/db/index.js");
 initDb();

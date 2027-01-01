@@ -3,6 +3,7 @@
 import { execSync } from "node:child_process";
 
 const tests = [
+  ["guards", "node scripts/guards.mjs"],
   ["multiagent-flow", "node scripts/test-multiagent-flow.mjs"],
   ["reply-salary", "node scripts/test-reply-salary.mjs"],
   ["m1-distance", "node scripts/test-m1-distance.mjs"],
@@ -20,6 +21,7 @@ const tests = [
   ["copilot", "node tests/modules/copilot/test-copilot.mjs"],
   ["evidence", "node tests/modules/evidence/evidence.test.mjs"],
   ["console", "node tests/modules/console/test-console.mjs"],
+  ["panel", "node tests/modules/console/test-panel.mjs"],
 ];
 
 const filter = process.argv[2];

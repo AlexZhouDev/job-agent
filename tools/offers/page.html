@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5ef">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Offer 到手对比 · 求职助手</title>
+  <style>
+    :root { color-scheme:light; --ink:#17342f; --sub:#546c65; --line:#e4e9e3; --jade:#086454; --a:#94e6c7; --b:#ffd084; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f5f5ef; color:var(--ink); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,"PingFang SC","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; }
+    main { max-width:1030px; margin:auto; padding:clamp(18px,4vw,44px) clamp(13px,4vw,32px) 24px; }
+    header,.brand,.heading,.privacy,button,summary,footer,th span { display:flex; align-items:center; }
+    .brand { gap:8px; font-size:14px; font-weight:650; color:var(--jade); }
+    .brand svg { width:27px; height:27px; }
+    header,.heading,summary { justify-content:space-between; }
+    .privacy,footer { gap:5px; color:var(--sub); font-size:12px; }
+    .heading { margin:10px 0 16px; gap:8px; }
+    h1,h2,p { margin:0; }
+    h1 { font-size:clamp(24px,5.5vw,34px); line-height:1.24; letter-spacing:-.035em; }
+    h2 { font-size:17px; }
+    button,select,input { color:inherit; font:inherit; }
+    button,summary,select { cursor:pointer; }
+    button { padding:0 2px 0 9px; gap:5px; min-height:42px; font-size:13px; font-weight:600; border:0; color:var(--jade); background:none; }
+    button:focus-visible,summary:focus-visible,input:focus,select:focus { outline:2px solid #088774; outline-offset:1px; }
+    .layout { display:grid; grid-template-areas:"result" "edit" "bill"; gap:15px; }
+    .paper,.result { min-width:0; border-radius:22px; }
+    .paper { background:#fff; padding:18px clamp(13px,4.5vw,26px); border:1px solid var(--line); }
+    .result { grid-area:result; position:relative; isolation:isolate; overflow:hidden; padding:20px clamp(16px,5vw,28px); color:white; background:#103f37; }
+    .map { position:absolute; top:0; right:0; width:min(42%,180px); z-index:-1; }
+    #lead { font-size:14px; font-weight:550; color:#daf0e6; }
+    #gap { display:block; letter-spacing:-.035em; font-size:clamp(35px,9vw,47px); font-weight:700; line-height:1.3; margin:2px 0 6px; }
+    .result[data-winner="A"] #gap { color:var(--a); }
+    .result[data-winner="B"] #gap { color:var(--b); }
+    .result[data-long] .map { opacity:.16; }
+    .result[data-long] #gap { font-size:clamp(26px,7.3vw,38px); }
+    #reason { font-size:13px; color:#d0e5de; min-height:1.5em; text-wrap:pretty; }
+    .balance { display:grid; grid-template-columns:1fr 1fr; gap:10px; border-top:1px solid #ffffff30; margin-top:16px; padding-top:14px; }
+    .balance div+div { padding-left:14px; border-left:1px solid #ffffff30; }
+    .balance span { display:flex; align-items:center; gap:6px; font-size:12px; color:#deeee8; }
+    .balance strong { display:block; font-size:clamp(18px,4.8vw,23px); margin-top:2px; letter-spacing:-.02em; overflow-wrap:anywhere; }
+    .dot { display:inline-block; background:var(--a); width:9px; height:9px; border-radius:50%; }
+    .dot.b { background:var(--b); }
+    .edit { grid-area:edit; }
+    .row { display:grid; grid-template-columns: minmax(73px,.85fr) repeat(2,minmax(0,1fr)); gap:clamp(6px,2.2vw,12px); align-items:center; margin-bottom:12px; }
+    .row:last-child { margin-bottom:0; }
+    .row>span { font-size:13px; font-weight:550; }
+    .row small { display:block; font-size:11px; font-weight:400; color:var(--sub); }
+    .col { font-size:14px; text-align:center; padding:6px 0; border-radius:9px; color:#105f4b; background:#ddf4ea; }
+    .col.b { color:#825013; background:#fff0d6; }
+    input,select { width:100%; min-width:0; height:45px; font-size:16px; font-weight:530; text-align:center; text-align-last:center; background:#fafbf9; border:1px solid #d9e2db; border-radius:11px; padding:0 4px; }
+    input::placeholder { color:#708078; font-size:12px; }
+    input[type=number] { appearance:textfield; }
+    input::-webkit-inner-spin-button { appearance:none; }
+    select { font-size:14px; padding:0 2px; }
+    input[id$=grossMonthly] { background:white; font-size:18px; font-weight:650; }
+    input[aria-invalid=true] { background:#fff4ec; border-color:#af492b; }
+    input:disabled { background:#eef1ed; color:#71807b; opacity:1; }
+    #issues { color:#933719; font-size:13px; }
+    #issues:not(:empty) { margin-top:12px; }
+    details { border-top:1px solid var(--line); margin:16px 0 -8px; }
+    summary { min-height:47px; font-size:14px; font-weight:600; list-style:none; color:var(--jade); }
+    summary::-webkit-details-marker { display:none; }
+    summary::after { content:""; width:7px; height:7px; border-right:2px solid; border-bottom:2px solid; transform:rotate(45deg); margin:-4px 5px 0 9px; }
+    details[open]>summary::after { transform:rotate(225deg); margin-top:4px; }
+    details[open] { padding-bottom:10px; }
+    .notes { color:var(--sub); font-size:13px; line-height:1.75; }
+    .notes p+p { margin-top:7px; }
+    #more { margin-top:6px; }
+    .bill { grid-area:bill; }
+    table { border-collapse:collapse; width:100%; table-layout:fixed; font-size:14px; text-align:right; }
+    th,td { padding:8px 0; }
+    th { font-size:13px; font-weight:600; }
+    th:first-child { text-align:left; width:33%; }
+    td { font-weight:550; overflow-wrap:anywhere; }
+    thead th { padding-top:0; padding-bottom:12px; }
+    thead th:first-child { font-size:17px; }
+    thead span { justify-content:flex-end; gap:6px; }
+    thead .dot { background:#199875; }
+    thead .dot.b { background:#e1942d; }
+    tbody th { font-weight:400; color:var(--sub); }
+    tbody tr { border-top:1px solid var(--line); }
+    .total>* { font-weight:700; color:var(--jade); }
+    .total:last-child>* { padding:12px 0 4px; }
+    #audit { font-size:13px; line-height:1.8; color:var(--sub); }
+    #audit p { margin:8px 0; }
+    footer { justify-content:center; padding:20px 0 0; }
+    @media(max-width:365px) {
+      .paper { padding:15px 11px; } .row { gap:6px; } .row>span,th,#reason { font-size:12px; }
+      .row h2 { font-size:15px; }
+      input[id$=grossMonthly],input { font-size:15px; } select,td { font-size:13px; }
+    }
+    @media(min-width:780px) {
+      .layout { grid-template-columns:1fr 1fr; grid-template-areas:"result edit" "bill edit"; gap:20px; align-items:start; }
+      .paper,.result { padding:24px; } .row { margin-bottom:16px; } .heading { margin:18px 0 24px; }
+      .edit { position:sticky; top:16px; } .notes { font-size:14px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><svg aria-hidden="true" viewBox="0 0 28 28" fill="none"><rect width="28" height="28" rx="8" fill="currentColor"/><path d="M6 11a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v9H6zm5-1V7h6v3m-11 4 8 2 8-2m-8 0v3" stroke="white" stroke-width="1.6" stroke-linejoin="round"/></svg>求职助手</div>
+    <span class="privacy"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>离线计算 · 不保存输入</span>
+  </header>
+  <div class="heading">
+    <h1>Offer 到手对比</h1>
+    <button id="reset" type="button"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.5 8"/></svg>恢复示例</button>
+  </div>
+  <noscript>请在支持 JavaScript 的浏览器中打开此文件，所有计算都在本地完成。</noscript>
+  <div class="layout">
+    <section class="result" aria-live="polite" aria-atomic="true" aria-label="两份工作的月结余对比">
+      <svg aria-hidden="true" class="map" viewBox="0 0 184 102" fill="none">
+        <g stroke="#33645a" stroke-width="1.2"><path d="M31-8 82 44 185 5M66-5l29 29 80-30M79 42l-28 29 35 35m-60-43L95-5m42 107-23-71m-27-9L173 106M69 87l118-44M144-2l35 86m-54-38 61-23M159 80l32-12"/></g>
+        <path d="M59 64 82 41l19 19 45-17-8-19" stroke="#a1ceb6" stroke-dasharray="3 5" stroke-linecap="round" stroke-width="2.5"/>
+        <g stroke-width="1.5" fill="#103f37"><circle cx="59" cy="64" r="9" stroke="#94e6c7"/><circle cx="138" cy="24" r="9" stroke="#ffd084"/></g>
+        <circle cx="59" cy="64" r="4" fill="#94e6c7"/><circle cx="138" cy="24" r="4" fill="#ffd084"/>
+      </svg>
+      <p id="lead">扣除通勤费后</p>
+      <strong id="gap">—</strong>
+      <p id="reason"></p>
+      <div class="balance">
+        <div><span><i class="dot"></i>A · 每月可支配</span><strong id="A-balance">—</strong></div>
+        <div><span><i class="dot b"></i>B · 每月可支配</span><strong id="B-balance">—</strong></div>
+      </div>
+    </section>
+    <form class="paper edit" id="editor" autocomplete="off" novalidate>
+      <div class="row"><h2>岗位条件</h2><b class="col">岗位 A</b><b class="col b">岗位 B</b></div>
+      <div id="basics"></div>
+      <div id="issues" role="status"></div>
+      <details id="advanced">
+        <summary>调整五险一金、扣除与出勤天数</summary>
+        <div id="more"></div>
+      </details>
+      <details>
+        <summary>默认按什么标准估算？</summary>
+        <div class="notes">
+          <p id="policy"></p>
+          <p>社保和公积金共用一个缴费基数，留空时取月薪。示例基数限制在 4,000～24,000 元，超出范围按边界计算。公积金进个人账户，不计入月到手。</p>
+          <p>专项附加扣除只减少应税收入。按月换算税档，不含奖金、额外月薪，和实际工资条的累计预扣可能不同。</p>
+          <p>通勤费按单程估价 × 2 × 出勤天数，不含停车费、路桥费。可支配指到手扣除通勤，尚未扣除房租等生活费。</p>
+        </div>
+      </details>
+    </form>
+    <section class="paper bill">
+      <table aria-label="每月收支拆解，单位元">
+        <thead><tr><th>月账单</th><th><span><i class="dot"></i>岗位 A</span></th><th><span><i class="dot b"></i>岗位 B</span></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <details><summary>查看两份账单的算式</summary><div id="audit"></div></details>
+    </section>
+  </div>
+  <footer>金额单位：人民币元 · 仅作估算，以实际工资单为准</footer>
+</main>
+<!-- offers-script -->
+</body>
+</html>

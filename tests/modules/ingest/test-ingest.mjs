@@ -298,8 +298,9 @@ console.log("\n━━━ Enricher Tests ━━━");
   assertTrue(Object.keys(patch).length === 0, "enrichmentPatch: null → empty patch");
 })();
 
+// 必须在汇总结果前等待各异步断言，否则失败也可能以 0 退出。
 // -- enrichFromPage with mock page (evaluate) --
-(function testEnrichFromPageEvaluate() {
+{
   const mockPage = {
     evaluate: async (fn) => {
       // Simulate page.evaluate: run the extraction function with a fake document
@@ -314,32 +315,27 @@ console.log("\n━━━ Enricher Tests ━━━");
       };
     },
   };
-  const res = enrichFromPage(mockPage).then((r) => {
-    assertTrue(r.description === "负责后端开发", "enrichFromPage(evaluate): watermark stripped");
-    assertTrue(r.hasDormitory === 1, "enrichFromPage(evaluate): dormitory detected from tags");
-    assertTrue(r.lat === 28.65, "enrichFromPage(evaluate): coord kept");
-  });
-})();
+  const r = await enrichFromPage(mockPage);
+  assertTrue(r.description === "负责后端开发", "enrichFromPage(evaluate): watermark stripped");
+  assertTrue(r.hasDormitory === 1, "enrichFromPage(evaluate): dormitory detected from tags");
+  assertTrue(r.lat === 28.65, "enrichFromPage(evaluate): coord kept");
+}
 
 // -- enrichFromPage with mock page (content fallback) --
-(function testEnrichFromPageContent() {
+{
   const mockPage = {
     evaluate: async () => {
       throw new Error("evaluate not available");
     },
     content: async () => '<div class="job-sec-text">JD text here</div>',
   };
-  enrichFromPage(mockPage).then((r) => {
-    assertTrue(r.description === "JD text here", "enrichFromPage(content): description extracted from HTML");
-  });
-})();
+  const r = await enrichFromPage(mockPage);
+  assertTrue(r.description === "JD text here", "enrichFromPage(content): description extracted from HTML");
+}
 
 // -- enrichFromPage null page --
-(function testEnrichFromPageNull() {
-  enrichFromPage(null).catch((e) => {
-    assertTrue(e.message.includes("not provided"), "enrichFromPage(null): throws error");
-  });
-})();
+await assert.rejects(() => enrichFromPage(null), /not provided/, "enrichFromPage(null): throws error");
+passed++;
 
 // -- mergeEnrichment --
 (function testMergeEnrichment() {

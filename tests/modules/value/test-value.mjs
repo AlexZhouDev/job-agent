@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import * as legacy from "../../../src/value.mjs";
 import {
   SCHEMA_VERSION,
   SOCIAL_RATES,
@@ -438,6 +439,63 @@ assertEqual(
       assertTrue(!re.test(src), `${f} 不含 ${what}`);
     }
   }
+}
+
+// ════════════════ 13. V0 门面与 M2 同源，金额按独立算例验收 ════════════════
+{
+  const api = { SOCIAL_RATES, FUND_RATE, TAX_THRESHOLD, COMMUTE_MODES,
+    computeInsurance, computeTax, computeCommute, buildBreakdown, computeValueCard };
+  assertEqual(Object.keys(legacy).sort(), Object.keys(api).sort(), "V0 保留原 9 个导出，不泄露 M2 适配器");
+  for (const [name, value] of Object.entries(api)) {
+    assertTrue(legacy[name] === value, `V0 与 M2 共用 ${name}`);
+  }
+  const c = legacy.computeValueCard({ lowK: 6, highK: 8, monthsSalary: 13, commuteMode: "ebyke", oneWayKm: 5 });
+  assertEqual([c.gross, c.net, c.disposable], [7000, 5683.85, 5657.45], "V0 仅区间：7000−1295−21.15，再扣电动车 26.40");
+  assertEqual(c.disposableRange, [4863.6, 6448], "V0 6-8K 两端各扣 26.40");
+  assertEqual(c.annual.annualNet, 73890.05, "5683.85 × 13 薪");
+  assertEqual(legacy.computeValueCard({ salaryK: 8 }).breakdown[0].formula, "页面识别到的月薪", "V0 单点自报不标区间");
+}
+for (const fundRate of ["未定", " ", 0, -1, 8, Infinity]) {
+  const c = legacy.computeValueCard({ grossMonthly: 10000, fundRate });
+  assertEqual([c.insurance.housing, c.tax.tax, c.net], [800, 105, 8045], `非法比例 ${fundRate} 不能漏扣或多扣公积金`);
+  assertEqual(c.sources.fundRate, "估算(默认8%)", `非法比例 ${fundRate} 不得标为 HR 明说`);
+}
+{
+  const c = computeValueCardFromJob({ grossMonthly: " ", salaryK: "10", commuteMode: "metro", distanceKm: "", oneWayKm: 10 });
+  assertEqual([c.netMonthly, c.commuteCostMonthly, c.disposableMonthly], [8045, 308, 7737], "适配器空月薪/空距离回退有效备选字段");
+  assertEqual(computeValueCardFromJob({ grossMonthly: true })._error, "缺有效名义月薪", "布尔值不能折成 1 元工资");
+  assertEqual(computeValueCardFromJob({ salaryMinK: 6, salaryMaxK: 10, salaryK: 9 }).netMonthly, 6474.4, "JobDraft 区间优先于 salaryK");
+}
+{
+  const c = computeValueCardFromJob({ grossMonthly: 10000, socialBase: " ", fundRate: "未定" });
+  assertEqual([c.insuranceMonthly, c.netMonthly], [1850, 8045], "空基数按月薪估算，不按 4000 低估扣款");
+  assertEqual([c.sources.base, c.sources.fundRate], ["估算(基数=月薪)", "估算(默认8%)"], "适配器透传回退口径");
+  assertEqual(computeValueCard({ salaryK: 10, fundRate: "0.08" }).sources.fundRate, "HR明说", "显式有效比例即使与默认相同也标明来源");
+}
+{
+  const c = legacy.computeValueCard({ grossMonthly: 10000, specialDeduct: 1000 });
+  const tax = c.breakdown.find(row => row.label === "个税");
+  assertEqual(tax.formula, "(10000.00 − 1850.00 − 5000.00起征 − 1000.00专项附加扣除) × 3% − 0.00速算", "个税列出实际使用的扣除项与税档");
+  assertEqual([tax.value, c.net], ["-64.50", 8085.5], "专项附加只减少应税额，不直接扣到手");
+}
+for (const oneWayKm of [null, "", "  ", -1, false, "未定"]) {
+  const c = legacy.computeValueCard({ lowK: 6, highK: 10, commuteMode: "metro", oneWayKm });
+  const row = c.breakdown.find(r => r.label === "月可支配");
+  assertEqual([c.commute.known, c.commute.monthly, c.distanceKm], [true, null, undefined], `缺距离 ${oneWayKm} 不能扣地铁起步价`);
+  assertEqual(row.value, "4890.00 ~ 8045.00", "缺距也展示可支配区间");
+  assertTrue(row.formula.includes("暂未扣通勤费"), "明确区分暂未扣费与零费用");
+  const flat = toValueCard(c, "metro");
+  assertTrue(!("distanceKm" in flat) && !("commuteCostMonthly" in flat), "未知距离与月费不伪装成 0 下发");
+  assertTrue(flat.sources.warning.includes("缺单程距离"), "已知方式缺距离也有风险提示");
+}
+{
+  const range = { lowK: 6, highK: 10 };
+  assertEqual(computeValueCard(range).breakdown.at(-1).value, "4890.00 ~ 8045.00", "未选通勤也不丢区间");
+  const c = computeValueCard({ ...range, commuteMode: "none", oneWayKm: "0" });
+  assertEqual(c.breakdown.at(-1).value, "4890.00 ~ 8045.00", "真实零成本仍保留可支配区间");
+  assertEqual(c.breakdown.at(-1).formula, "6474.40 − 0.00", "宿舍 0km 展示真实 0，不提示缺距离");
+  const specified = computeValueCard({ ...range, grossMonthly: 10000 });
+  assertTrue(!specified.breakdown.some(r => /中值/.test(r.formula + r.note)), "指定月薪不同于中值时算式不谎称取中");
 }
 
 console.log(`\nvalue 模块测试: passed=${passed} failed=${failed}`);

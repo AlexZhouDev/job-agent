@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, "../..");
+const ROOT = path.resolve(__dirname, "../../..");
 const SRC = path.join(ROOT, "src");
 
 // ══════════════════════════════════════════════════════════════════
@@ -23,7 +23,7 @@ const SRC = path.join(ROOT, "src");
  * @property {string} id - 守卫 ID
  * @property {string} name - 守卫名称
  * @property {string} description - 描述
- * @property {function(): Promise<{passed: boolean, message: string}>} check - 检查函数
+ * @property {function(): Promise<{passed: boolean, skipped?: boolean, message: string}>} check - 检查函数
  */
 
 /** @type {GuardRule[]} */
@@ -40,16 +40,10 @@ export const GUARD_RULES = [
       const files = getAllFiles(coreDir, [".js", ".mjs"]);
 
       for (const file of files) {
-        const content = fs.readFileSync(file, "utf8");
-        if (
-          content.includes('from "../modules/') ||
-          content.includes('from "../platforms/') ||
-          content.includes('from "../chatApply')
-        ) {
-          return {
-            passed: false,
-            message: `${file} imports forbidden modules/platforms/chatApply`,
-          };
+        for (const { target, specifier, location } of localImports(file)) {
+          if (/^(?:modules\/|platforms\/|chatApply(?:\.|$))/.test(target)) {
+            return { passed: false, message: `${location} imports forbidden ${specifier}` };
+          }
         }
       }
 
@@ -66,29 +60,15 @@ export const GUARD_RULES = [
     description: "src/modules/A/** 不得 import src/modules/B/**",
     check: async () => {
       const modulesDir = path.join(SRC, "modules");
-      const modules = fs.readdirSync(modulesDir).filter((d) => {
-        const stat = fs.statSync(path.join(modulesDir, d));
-        return stat.isDirectory() && d !== "index.js" && d !== "index.mjs";
-      });
-
-      for (const moduleA of modules) {
-        const moduleADir = path.join(modulesDir, moduleA);
-        const files = getAllFiles(moduleADir, [".js", ".mjs"]);
-
-        for (const file of files) {
-          const content = fs.readFileSync(file, "utf8");
-          for (const moduleB of modules) {
-            if (moduleA !== moduleB) {
-              if (
-                content.includes(`from "../${moduleB}/`) ||
-                content.includes(`from "../../${moduleB}/`)
-              ) {
-                return {
-                  passed: false,
-                  message: `${file} imports ${moduleB} (cross-module import)`,
-                };
-              }
-            }
+      for (const file of getAllFiles(modulesDir, [".js", ".mjs"])) {
+        const moduleA = path.relative(modulesDir, file).split(path.sep)[0];
+        for (const { target, specifier, location } of localImports(file)) {
+          const [dir, moduleB] = target.split("/");
+          if (dir === "modules" && moduleB !== moduleA) {
+            return { passed: false, message: `${location} imports ${specifier} (cross-module import)` };
+          }
+          if (/^platforms\/boss(?:\.|\/|$)/.test(target)) {
+            return { passed: false, message: `${location} imports forbidden ${specifier}` };
           }
         }
       }
@@ -98,27 +78,20 @@ export const GUARD_RULES = [
   },
 
   // ═══════════════════════════════════════════════════════════════
-  // 红线 3: 任何 await import(变量) 动态 specifier 禁止
+  // 红线 3: 动态导入的 specifier 必须是字面量
   // ═══════════════════════════════════════════════════════════════
   {
     id: "no-dynamic-import",
     name: "禁止动态 import",
-    description: "任何 await import(变量) 动态 specifier 禁止（打断 esbuild 静态图）",
+    description: "动态导入只允许字符串字面量（避免打断 esbuild 静态图）",
     check: async () => {
       const files = getAllFiles(SRC, [".js", ".mjs"]);
 
       for (const file of files) {
         const content = fs.readFileSync(file, "utf8");
-        // 检查是否有 await import(变量) 或 import(变量)
-        if (/await\s+import\s*\(\s*[^"']/.test(content) || /import\s*\(\s*[^"']/.test(content)) {
-          // 排除字符串字面量
-          const match = content.match(/(await\s+)?import\s*\(\s*([^"'\s)]+)/);
-          if (match && !match[2].startsWith('"') && !match[2].startsWith("'")) {
-            return {
-              passed: false,
-              message: `${file} has dynamic import with variable: ${match[0]}`,
-            };
-          }
+        const match = /\bimport\s*\((?!\s*(?:"[^"\n]*"|'[^'\n]*')\s*[,)])/.exec(content);
+        if (match) {
+          return { passed: false, message: `${at(file, content, match)} has a non-literal dynamic import` };
         }
       }
 
@@ -127,20 +100,29 @@ export const GUARD_RULES = [
   },
 
   // ═══════════════════════════════════════════════════════════════
-  // 红线 4: 扩展侧（extension/**）零 DOM 写操作
+  // 红线 4: 平台页只读；扩展面板只能渲染自己的 UI（tests/modules/console 组 7–9）
   // ═══════════════════════════════════════════════════════════════
   {
     id: "extension-no-dom-write",
-    name: "扩展零 DOM 写",
-    description: "扩展侧（extension/**）零 DOM 写操作",
+    name: "扩展不写平台页",
+    description: "页面脚本只读，后台不引用 DOM，侧栏仅自绘并向页面发送 READ_PAGE",
     check: async () => {
       const extDir = path.join(ROOT, "extension");
-      if (!fs.existsSync(extDir)) {
-        return { passed: true, message: "extension directory does not exist (skipped)" };
-      }
-
       const files = getAllFiles(extDir, [".js", ".mjs"]);
+      for (const name of ["content.js", "background.js", "panel.js"]) {
+        if (!files.includes(path.join(extDir, name))) {
+          return { passed: false, message: `extension/${name} not found` };
+        }
+      }
+      const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
+      if (manifest.side_panel?.default_path !== "panel.html" ||
+          manifest.content_scripts?.some((entry) => entry.js?.some((file) => path.basename(file) === "panel.js"))) {
+        return { passed: false, message: "extension/manifest.json: panel.js must only run in the side panel" };
+      }
       const domWritePatterns = [
+        /\.innerText\s*=/,
+        /\.(?:click|dispatchEvent|submit|focus|scrollIntoView)\s*\(/,
+        /\b(?:executeScript|insertCSS)\b/,
         /\.innerHTML\s*=/,
         /\.outerHTML\s*=/,
         /\.textContent\s*=/,
@@ -168,17 +150,23 @@ export const GUARD_RULES = [
 
       for (const file of files) {
         const content = fs.readFileSync(file, "utf8");
+        if (file === path.join(extDir, "panel.js")) {
+          const violation = checkPanel(content);
+          if (violation) return { passed: false, message: `extension/panel.js: ${violation}` };
+          continue;
+        }
+        if (file === path.join(extDir, "background.js") && /\b(?:window|document)\s*\./.test(content)) {
+          return { passed: false, message: "extension/background.js must not reference the DOM" };
+        }
         for (const pattern of domWritePatterns) {
-          if (pattern.test(content)) {
-            return {
-              passed: false,
-              message: `${file} has DOM write operation: ${pattern.source}`,
-            };
+          const match = pattern.exec(content);
+          if (match) {
+            return { passed: false, message: `${at(file, content, match)} forbidden DOM operation: ${match[0]}` };
           }
         }
       }
 
-      return { passed: true, message: "extension has no DOM write operations" };
+      return { passed: true, message: "page scripts read-only; side panel checked separately" };
     },
   },
 
@@ -195,15 +183,16 @@ export const GUARD_RULES = [
         return { passed: false, message: "src/value.mjs not found" };
       }
 
-      const content = fs.readFileSync(valueFile, "utf8");
-      if (content.includes("llmProvider") || content.includes("generateText")) {
-        return {
-          passed: false,
-          message: "src/value.mjs imports LLM provider (forbidden)",
-        };
+      const files = getAllFiles(path.join(SRC, "modules", "value"), [".js", ".mjs"]);
+      for (const file of [valueFile, ...files]) {
+        const content = fs.readFileSync(file, "utf8");
+        const match = /llmProvider|generateText/.exec(content);
+        if (match) {
+          return { passed: false, message: `${at(file, content, match)} references ${match[0]} (forbidden)` };
+        }
       }
 
-      return { passed: true, message: "value.mjs does not import LLM provider" };
+      return { passed: true, message: `value.mjs + ${files.length} files in src/modules/value: no LLM provider` };
     },
   },
 
@@ -215,9 +204,9 @@ export const GUARD_RULES = [
     name: "技能白名单限制",
     description: "技能只能在底细卡 14 词白名单内",
     check: async () => {
-      const guardFile = path.join(SRC, "copilot", "guard.js");
+      const guardFile = path.join(SRC, "modules", "copilot", "guard.js");
       if (!fs.existsSync(guardFile)) {
-        return { passed: true, message: "guard.js not found (skipped)" };
+        return { passed: false, message: `${guardFile} not found` };
       }
 
       const content = fs.readFileSync(guardFile, "utf8");
@@ -242,11 +231,13 @@ export const GUARD_RULES = [
     description: "轮询请求必须带身份三元组（requestId + jobId + timestamp）",
     check: async () => {
       const files = getAllFiles(SRC, [".js", ".mjs"]);
-      const pollingFiles = files.filter((f) => f.includes("poll") || f.includes("extension"));
+      const pollingFiles = files.filter((f) => /poll|extension/i.test(path.relative(SRC, f)));
+      let checked = 0;
 
       for (const file of pollingFiles) {
         const content = fs.readFileSync(file, "utf8");
         if (content.includes("setInterval") || content.includes("setTimeout")) {
+          checked++;
           if (
             !content.includes("requestId") ||
             !content.includes("jobId") ||
@@ -260,7 +251,8 @@ export const GUARD_RULES = [
         }
       }
 
-      return { passed: true, message: "polling requests have identity triple" };
+      const message = `src/ 中 poll 或 extension 路径：检查 ${checked} 个含定时器的文件；未覆盖 extension/panel.js`;
+      return { passed: checked > 0, skipped: checked === 0, message };
     },
   },
 
@@ -299,7 +291,7 @@ export const GUARD_RULES = [
     check: async () => {
       const fenceFile = path.join(SRC, "core", "guards", "legacyFence.js");
       if (!fs.existsSync(fenceFile)) {
-        return { passed: true, message: "legacyFence.js not found (skipped)" };
+        return { passed: false, skipped: true, message: "缺少 src/core/guards/legacyFence.js，未校验旧链指纹" };
       }
 
       // 检查是否有哈希校验逻辑
@@ -322,7 +314,7 @@ export const GUARD_RULES = [
 
 /**
  * 运行所有守卫
- * @returns {Promise<{passed: number, failed: number, results: Array}>}
+ * @returns {Promise<{passed: number, failed: number, skipped: number, results: Array}>}
  */
 export async function runGuards() {
   const results = [];
@@ -347,10 +339,11 @@ export async function runGuards() {
     }
   }
 
-  const passed = results.filter((r) => r.passed).length;
-  const failed = results.filter((r) => !r.passed).length;
+  const skipped = results.filter((r) => r.skipped).length;
+  const passed = results.filter((r) => !r.skipped && r.passed).length;
+  const failed = results.length - passed - skipped;
 
-  return { passed, failed, results };
+  return { passed, failed, skipped, results };
 }
 
 /**
@@ -362,21 +355,53 @@ export function printGuardResults(results) {
   console.log("╚════════════════════════════════════════════════════════════╝\n");
 
   for (const result of results.results) {
-    const status = result.passed ? "✅ PASS" : "❌ FAIL";
-    console.log(`${status} | ${result.name}`);
+    const status = result.skipped ? "⚠️ SKIP" : result.passed ? "✅ PASS" : "❌ FAIL";
+    console.log(`${status} | ${result.id} · ${result.name}`);
     console.log(`       | ${result.description}`);
     console.log(`       | ${result.message}`);
     console.log();
   }
 
   console.log("╔════════════════════════════════════════════════════════════╗");
-  console.log(`║  总计: ${results.passed} 通过, ${results.failed} 失败`);
+  console.log(`║  总计: ${results.passed} 通过, ${results.failed} 失败, ${results.skipped} 未覆盖`);
   console.log("╚════════════════════════════════════════════════════════════╝\n");
 }
 
 // ══════════════════════════════════════════════════════════════════
 // 3. 工具函数
 // ══════════════════════════════════════════════════════════════════
+
+function at(file, content, match) {
+  const line = content.slice(0, match.index).split("\n").length;
+  return `${path.relative(ROOT, file)}:${line}`;
+}
+
+// 按导入方所在目录解析相对路径，避免不同嵌套层级和引号造成漏报。
+function* localImports(file) {
+  const content = fs.readFileSync(file, "utf8");
+  const pattern = /\b(?:from|import)\s*(?:\(\s*)?["'](\.{1,2}\/[^"'?#\n]+)/g;
+  for (const match of content.matchAll(pattern)) {
+    const specifier = match[1];
+    const target = path.relative(SRC, path.resolve(path.dirname(file), specifier)).split(path.sep).join("/");
+    yield { target, specifier, location: at(file, content, match) };
+  }
+}
+
+function checkPanel(content) {
+  // 只允许现有的自愈注入与只读请求，不能在同一次调用中追加脚本、参数或写指令。
+  const inject = /chrome\.scripting\.executeScript\s*\(\s*\{\s*target:\s*\{\s*tabId:\s*tab\.id\s*\},\s*files:\s*\[\s*["']content\.js["']\s*\]\s*,?\s*\}\s*\)/;
+  const read = /chrome\.tabs\.sendMessage\s*\(\s*tab\.id\s*,\s*\{\s*type:\s*["']READ_PAGE["']\s*\}\s*\)/g;
+  if (!inject.test(content) || /\b(?:executeScript|insertCSS)\b/.test(content.replace(inject, ""))) {
+    return "only one fixed content.js injection allowed";
+  }
+  if (!content.match(read) || /\bsendMessage\b/.test(content.replace(read, ""))) {
+    return "only READ_PAGE messages allowed";
+  }
+  if (!content.includes("document.getElementById(") ||
+      /\b(?:contentDocument|contentWindow|document\.querySelector\w*|(?:parent|top|opener)\s*\.)/.test(content)) {
+    return "panel must target its own UI only";
+  }
+}
 
 /**
  * 递归获取目录下所有文件
@@ -385,8 +410,6 @@ export function printGuardResults(results) {
  * @returns {string[]} 文件路径列表
  */
 function getAllFiles(dir, extensions) {
-  if (!fs.existsSync(dir)) return [];
-
   const files = [];
 
   function walk(currentDir) {
@@ -407,6 +430,7 @@ function getAllFiles(dir, extensions) {
   }
 
   walk(dir);
+  if (!files.length) throw new Error(`No source files found in ${dir}`);
   return files;
 }
 
