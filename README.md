@@ -291,3 +291,21 @@ git commit -m "说明"
 ## License
 
 MIT License，见 [LICENSE](LICENSE)。
+
+
+## 架构数据流
+
+职位从平台抓取后依次完成入库、评分与投递决策；投递后的聊天反馈再回写到本地记录，形成闭环：
+
+```mermaid
+flowchart LR
+    A["抓职位<br/>平台搜索与解析"] --> B[("入库<br/>SQLite 去重保存")]
+    B --> C["评分<br/>技能、经验、学历匹配"]
+    C --> D{"决策"}
+    D -->|AUTO_APPLY| E["投递<br/>打招呼并发送简历"]
+    D -->|REVIEW| F["人工确认"] --> E
+    D -->|IGNORE| G["跳过"]
+    E --> H["聊天<br/>监控 HR 回复"]
+    H --> I["回写<br/>已回复、面试、Offer、不合适"]
+    I --> B
+```
